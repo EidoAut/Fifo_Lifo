@@ -1,0 +1,9 @@
+﻿TYPE "UDT_Eido_Fifo_Store"
+VERSION : 0.1
+   STRUCT
+      Ctrl { S7_SetPoint := 'False'} : "UDT_Eido_Fifo_Ctrl";   // FIFO control structure (indices, counters and status flags)
+      Buffer { S7_SetPoint := 'False'} : Array[0.."STACK_MAX_ELEM_IDX"] of "UDT_Eido_AnyItem";   // FIFO buffer storage
+   END_STRUCT;
+
+END_TYPE
+

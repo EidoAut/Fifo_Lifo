@@ -1,0 +1,166 @@
+﻿FUNCTION "FC_Eido_SerializeToPayload" : Void
+{ S7_Optimized_Access := 'FALSE' }
+VERSION : 0.1
+   VAR_INPUT 
+      InData : Variant;   // Source data (user-defined type)
+   END_VAR
+
+   VAR_OUTPUT 
+      UsedLen : Word;   // Number of bytes written into Payload
+      RetVal : Word;   // Return value of Serialize() (0 = OK)
+      Ok : Bool;   // TRUE if serialization succeeded
+   END_VAR
+
+   VAR_IN_OUT 
+      DestArray : Variant;   // Must reference an ARRAY OF BYTE (e.g., Payload)
+   END_VAR
+
+   VAR_TEMP 
+      pos : DInt;
+      maxLen : DInt;
+      rvI : Int;
+   END_VAR
+
+
+BEGIN
+	(*
+	=====================================================================
+	  Library   : Eido Automation – Core
+	  Module    : Serialization
+	---------------------------------------------------------------------
+	  Function  : FC_Eido_SerializeToPayload
+	  Version   : 1.0.0
+	  Author    : Eido Automation
+	  Date      : 2026-02-14
+	---------------------------------------------------------------------
+	  Description
+	  --------------------------------------------------------------------
+	  Serializes a user-defined variable (VARIANT) into a payload buffer
+	  (ARRAY OF BYTE referenced via VARIANT).
+	
+	  The function converts structured or primitive data into a byte
+	  stream suitable for transport, storage, or stack-based exchange.
+	
+	---------------------------------------------------------------------
+	  Robustness & Safety Behavior
+	  --------------------------------------------------------------------
+	  - All outputs are initialized deterministically
+	  - Safe early-exit on serialization error
+	  - POS is validated after execution
+	  - Bounds are checked against payload capacity
+	  - Internal Eido error codes are returned for stream violations
+	  - Native Siemens RetVal is preserved for Serialize() failures
+	
+	---------------------------------------------------------------------
+	  Notes
+	  --------------------------------------------------------------------
+	  - POS returned by Serialize = bytes written
+	    (i.e., next free write position)
+	  - Payload capacity = STACK_MAX_BYTE_IDX + 1
+	  - Function does not perform partial commits on error
+	
+	---------------------------------------------------------------------
+	  Error Codes
+	  --------------------------------------------------------------------
+	  0000 : Success
+	  E101 : Invalid negative POS
+	  E102 : Payload overflow
+	
+	---------------------------------------------------------------------
+	  Change Log
+	  --------------------------------------------------------------------
+	  1.0.0  | 2026-02-14 | Initial release
+	=====================================================================
+	*)
+	
+	
+	// ==========================================================
+	// METHOD : InitOutputs
+	// ----------------------------------------------------------
+	// Initializes all outputs and working variables to ensure
+	// deterministic execution, even in early-exit scenarios.
+	//
+	// Key actions:
+	// - Resets status flags and return codes
+	// - Clears consumed length
+	// - Resets write position (POS)
+	// - Calculates maximum payload capacity
+	// ==========================================================
+	REGION InitOutputs
+	    #Ok := FALSE;
+	    #UsedLen := 0;
+	    #RetVal := W#16#0000;
+	    #pos := 0;
+	    
+	    // Maximum writable payload size (bytes)
+	    // Index range: 0..N  =>  Capacity = N + 1
+	    #maxLen := "STACK_MAX_BYTE_IDX" + 1;
+	END_REGION
+	
+	
+	// ==========================================================
+	// METHOD : DoSerialize
+	// ----------------------------------------------------------
+	// Executes the low-level serialization routine.
+	//
+	// Behavior:
+	// - Copies bytes from InData into DestArray
+	// - Updates POS with bytes written
+	// - Converts INT return value into WORD format
+	// - Aborts immediately on serialization error
+	//
+	// Error handling:
+	// - Native Siemens errors are propagated as-is
+	// ==========================================================
+	REGION DoSerialize
+	    #rvI := Serialize(
+	                      SRC_VARIABLE := #InData,
+	                      DEST_ARRAY => #DestArray,
+	                      POS := #pos
+	    );
+	    
+	    // Normalize return value to WORD error code
+	    #RetVal := INT_TO_WORD(#rvI);
+	    
+	    // Abort on any serialization error
+	    IF #RetVal <> W#16#0000 THEN
+	        RETURN;
+	    END_IF;
+	END_REGION
+	
+	
+	// ==========================================================
+	// METHOD : ValidatePosAndCommit
+	// ----------------------------------------------------------
+	// Validates the resulting write position and commits outputs.
+	//
+	// Validation steps:
+	// 1. Detect negative POS (corrupted stream / API error)
+	// 2. Detect payload overflow beyond capacity
+	// 3. Publish written length
+	// 4. Set final OK status
+	//
+	// Notes:
+	// - No partial commit is performed on validation error
+	// ==========================================================
+	REGION ValidatePosAndCommit
+	    // Invalid negative position
+	    IF #pos < 0 THEN
+	        #RetVal := W#16#E101;   // Eido: invalid POS
+	        RETURN;
+	    END_IF;
+	    
+	    // Position exceeds payload capacity
+	    IF #pos > #maxLen THEN
+	        #RetVal := W#16#E102;   // Eido: payload overflow
+	        RETURN;
+	    END_IF;
+	    
+	    // Safe conversion: pos is within valid bounds
+	    #UsedLen := DINT_TO_WORD(#pos);
+	    
+	    // Final success state
+	    #Ok := TRUE;
+	END_REGION
+END_FUNCTION
+

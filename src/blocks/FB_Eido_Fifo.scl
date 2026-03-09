@@ -1,0 +1,244 @@
+﻿FUNCTION_BLOCK "FB_Eido_Fifo"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT 
+      Enable : Bool;
+      Cfg : "UDT_Eido_Fifo_Cfg";
+      Cmd : "UDT_Eido_Fifo_Cmd";
+      InData : Variant;
+      OutMaxLen : UInt;
+   END_VAR
+
+   VAR_OUTPUT 
+      Status : "UDT_Eido_Fifo_Status";
+   END_VAR
+
+   VAR_IN_OUT 
+      OutData : Variant;
+   END_VAR
+
+   VAR 
+      Store { S7_SetPoint := 'False'} : "UDT_Eido_Fifo_Store";
+      Core { S7_SetPoint := 'False'} : "FB_Eido_Fifo_Core";
+      firstScan { S7_SetPoint := 'True'} : Bool;
+      prevEnq : Bool;
+      prevDeq : Bool;
+      prevClear : Bool;
+   END_VAR
+
+   VAR_TEMP 
+      enqPulse : Bool;
+      deqPulse : Bool;
+      clearPulse : Bool;
+      effExpTypeId : UDInt;
+   END_VAR
+
+
+BEGIN
+	(*
+	=====================================================================
+	  Library   : Eido Automation – Core
+	  Module    : FIFO / Public Facade
+	---------------------------------------------------------------------
+	  Block     : FB_Eido_FIFO
+	  Version   : 1.0.0
+	  Author    : Eido Automation
+	  Date      : 2026-02-14
+	---------------------------------------------------------------------
+	  Description
+	  --------------------------------------------------------------------
+	  Public FIFO facade (POO-style) that wraps FB_Eido_FIFO_Core.
+	
+	  The facade accepts LEVEL commands via Cmd.* and internally generates
+	  one-scan pulses (rising-edge) for the Core, which is pulse-driven.
+	
+	  Status is published through a consolidated Status structure intended
+	  for external consumers.
+	
+	---------------------------------------------------------------------
+	  Interface Contract
+	  --------------------------------------------------------------------
+	  Commands (LEVEL):
+	    - Cmd.Enq   : enqueue request (level)
+	    - Cmd.Deq   : dequeue request (level)
+	    - Cmd.Clear : clear request   (level)
+	
+	  Behavior:
+	    - Rising-edge detection is performed in the facade (LEVEL -> PULSE)
+	    - Core is executed only when Enable = TRUE
+	    - Status is refreshed each scan
+	    - DoneEnq / DoneDeq / Error / ErrorId are one-scan indicators
+	
+	---------------------------------------------------------------------
+	  Policy Handling
+	  --------------------------------------------------------------------
+	  TypeId enforcement:
+	    - Cfg.EnforceTypeId = TRUE  : ExpectedTypeId is enforced
+	    - Cfg.EnforceTypeId = FALSE : type check disabled (ExpectedTypeId = 0)
+	
+	---------------------------------------------------------------------
+	  Notes
+	  --------------------------------------------------------------------
+	  - Queue state (Empty/Full/Count/Head/Tail) is continuous and comes
+	    directly from the Core.
+	  - Diagnostic fields are mirrored from Core to Status.
+	=====================================================================
+	*)
+	
+	
+	// ==========================================================
+	// METHOD : Ctor_FirstScan
+	// ----------------------------------------------------------
+	// One-time initialization for facade instance.
+	//
+	// Behavior:
+	// - Initializes rising-edge memories for LEVEL commands
+	// ==========================================================
+	REGION Ctor_FirstScan
+	    IF NOT #firstScan THEN
+	        #firstScan := TRUE;
+	        #prevEnq := FALSE;
+	        #prevDeq := FALSE;
+	        #prevClear := FALSE;
+	    END_IF;
+	END_REGION
+	
+	
+	// ==========================================================
+	// METHOD : CycleDefaults
+	// ----------------------------------------------------------
+	// Resets one-scan Status fields.
+	//
+	// Notes:
+	// - Continuous queue state is published separately
+	// - Ensures clean pulse-style outputs every scan
+	// ==========================================================
+	REGION CycleDefaults
+	    #Status.DoneEnq := FALSE;
+	    #Status.DoneDeq := FALSE;
+	    #Status.Error := FALSE;
+	    #Status.ErrorId := 0;
+	    #Status.OutLen := 0;
+	    #Status.OutTypeId := 0;
+	END_REGION
+	
+	
+	// ==========================================================
+	// METHOD : BuildPulses
+	// ----------------------------------------------------------
+	// Converts LEVEL commands (Cmd.*) into one-scan pulses.
+	//
+	// Pulses generated:
+	// - enqPulse   : rising edge of Cmd.Enq
+	// - deqPulse   : rising edge of Cmd.Deq
+	// - clearPulse : rising edge of Cmd.Clear
+	// ==========================================================
+	REGION BuildPulses
+	    #enqPulse := #Cmd.Enq AND NOT #prevEnq;
+	    #deqPulse := #Cmd.Deq AND NOT #prevDeq;
+	    #clearPulse := #Cmd.Clear AND NOT #prevClear;
+	END_REGION
+	
+	
+	// ==========================================================
+	// METHOD : ComputePolicies
+	// ----------------------------------------------------------
+	// Computes effective runtime policies from configuration.
+	//
+	// Current policies:
+	// - TypeId enforcement
+	//   * Enabled  -> pass ExpectedTypeId to Core
+	//   * Disabled -> pass 0 (type check bypassed)
+	// ==========================================================
+	REGION ComputePolicies
+	    IF #Cfg.EnforceTypeId THEN
+	        #effExpTypeId := #Cmd.ExpectedTypeId;
+	    ELSE
+	        #effExpTypeId := 0;
+	    END_IF;
+	END_REGION
+	
+	
+	// ==========================================================
+	// METHOD : ExecuteCore
+	// ----------------------------------------------------------
+	// Executes the pulse-driven FIFO Core.
+	//
+	// Notes:
+	// - Core is called only when Enable = TRUE
+	// - Pulses and policies are forwarded as computed
+	// ==========================================================
+	REGION ExecuteCore
+	    IF #Enable THEN
+	        #Core(
+	              EnqPulse := #enqPulse,
+	              DeqPulse := #deqPulse,
+	              ClearPulse := #clearPulse,
+	              InData := #InData,
+	              InTypeId := #Cmd.InTypeId,
+	              ExpectedTypeId := #effExpTypeId,
+	              OutMaxLen := #OutMaxLen,
+	              Capacity := #Cfg.Capacity,
+	              OutData := #OutData
+	        );
+	    END_IF;
+	END_REGION
+	
+	
+	// ==========================================================
+	// METHOD : PublishStatus
+	// ----------------------------------------------------------
+	// Publishes queue state, diagnostics, and operation results.
+	//
+	// Groups:
+	// 1) Continuous queue state
+	// 2) Latched diagnostics
+	// 3) One-scan operation outcomes
+	// ==========================================================
+	REGION PublishStatus
+	    // Continuous queue state
+	    #Status.Empty := #Core.Empty;
+	    #Status.Full := #Core.Full;
+	    #Status.Count := #Core.Count;
+	    #Status.Head := #Core.Head;
+	    #Status.Tail := #Core.Tail;
+	    
+	    // Latched error + diagnostics
+	    #Status.LastError := #Core.LastError;
+	    
+	    #Status.LastSerRetVal := #Core.LastSerRetVal;
+	    #Status.LastSerUsedLen := #Core.LastSerUsedLen;
+	    #Status.LastDesRetVal := #Core.LastDesRetVal;
+	    #Status.LastDesUsedLen := #Core.LastDesUsedLen;
+	    
+	    // Nested diagnostic structure (if defined in Status UDT)
+	    #Status.SerDiag.SerRetVal := #Core.LastSerRetVal;
+	    #Status.SerDiag.SerUsedLen := #Core.LastSerUsedLen;
+	    #Status.SerDiag.DesRetVal := #Core.LastDesRetVal;
+	    #Status.SerDiag.DesUsedLen := #Core.LastDesUsedLen;
+	    
+	    // One-scan operation outcomes
+	    IF #Enable THEN
+	        #Status.DoneEnq := #Core.DoneEnq;
+	        #Status.DoneDeq := #Core.DoneDeq;
+	        #Status.Error := #Core.Error;
+	        #Status.ErrorId := #Core.ErrorId;
+	        
+	        #Status.OutLen := #Core.OutLen;
+	        #Status.OutTypeId := UDINT_TO_UINT(#Core.OutTypeId);
+	    END_IF;
+	END_REGION
+	
+	
+	// ==========================================================
+	// METHOD : UpdateEdgeMemories
+	// ----------------------------------------------------------
+	// Stores current command levels for next-scan edge detection.
+	// ==========================================================
+	REGION UpdateEdgeMemories
+	    #prevEnq := #Cmd.Enq;
+	    #prevDeq := #Cmd.Deq;
+	    #prevClear := #Cmd.Clear;
+	END_REGION
+END_FUNCTION_BLOCK
+

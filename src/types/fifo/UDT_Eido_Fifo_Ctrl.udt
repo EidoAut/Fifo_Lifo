@@ -1,0 +1,18 @@
+﻿TYPE "UDT_Eido_Fifo_Ctrl"
+VERSION : 0.1
+   STRUCT
+      Capacity : Int;   // Number of elements in Buffer[]
+      Count : Int := 0;   // Current number of stored elements
+      Head : Int := 0;   // Read index (0..Capacity-1)
+      Tail : Int := 0;   // Write index (0..Capacity-1)
+      Empty : Bool := TRUE;   // TRUE if FIFO is empty
+      Full : Bool := FALSE;   // TRUE if FIFO is full
+      LastError : Int := 0;   // Last error code
+      LastSerRetVal : Word;
+      LastDesRetVal : Word;
+      LastSerUsedLen : Word;
+      LastDesUsedLen : Word;
+   END_STRUCT;
+
+END_TYPE
+

@@ -1,0 +1,217 @@
+﻿FUNCTION_BLOCK "FB_Eido_Lifo"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT 
+      Enable : Bool;
+      Cfg : "UDT_Eido_LifoCfg";
+      Cmd : "UDT_Eido_LifoCmd";
+      InData : Variant;
+      OutMaxLen : UInt;
+   END_VAR
+
+   VAR_OUTPUT 
+      Status : "UDT_Eido_LifoStatus";
+   END_VAR
+
+   VAR_IN_OUT 
+      OutData : Variant;
+   END_VAR
+
+   VAR 
+      Store { S7_SetPoint := 'False'} : "UDT_Eido_Lifo_Store";
+      Core { S7_SetPoint := 'False'} : "FB_Eido_Lifo_Core";
+      firstScan { S7_SetPoint := 'True'} : Bool;
+      prevPush : Bool;
+      prevPop : Bool;
+      prevClear : Bool;
+   END_VAR
+
+   VAR_TEMP 
+      pushPulse : Bool;
+      popPulse : Bool;
+      clearPulse : Bool;
+      effExpTypeId : UDInt;
+   END_VAR
+
+
+BEGIN
+	(*
+	=====================================================================
+	  Library   : Eido Automation – Core
+	  Module    : LIFO / Public Facade
+	---------------------------------------------------------------------
+	  Block     : FB_Eido_LIFO
+	  Version   : 1.0.0
+	  Author    : Eido Automation
+	  Date      : 2026-02-14
+	---------------------------------------------------------------------
+	  Description
+	  --------------------------------------------------------------------
+	  Public LIFO facade (POO-style) that wraps FB_Eido_LIFO_Core.
+	
+	  The facade accepts LEVEL commands via Cmd.* and internally generates
+	  one-scan pulses (rising-edge) for the Core, which is pulse-driven.
+	
+	  Status is published through a consolidated Status structure intended
+	  for external consumers.
+	
+	---------------------------------------------------------------------
+	  Interface Contract
+	  --------------------------------------------------------------------
+	  Commands (LEVEL):
+	    - Cmd.Push  : push request  (level)
+	    - Cmd.Pop   : pop request   (level)
+	    - Cmd.Clear : clear request (level)
+	
+	  Behavior:
+	    - Rising-edge detection is performed in the facade (LEVEL -> PULSE)
+	    - Core is executed only when Enable = TRUE
+	    - Status is refreshed each scan
+	    - DonePush / DonePop / Error / ErrorId are one-scan indicators
+	
+	---------------------------------------------------------------------
+	  Policy Handling
+	  --------------------------------------------------------------------
+	  TypeId enforcement:
+	    - Cfg.EnforceTypeId = TRUE  : ExpectedTypeId is enforced
+	    - Cfg.EnforceTypeId = FALSE : type check disabled (ExpectedTypeId = 0)
+	
+	---------------------------------------------------------------------
+	  Notes
+	  --------------------------------------------------------------------
+	  - Stack state (Empty/Full/Count/Top) is continuous and comes directly
+	    from the Core.
+	  - Diagnostic fields are mirrored from Core to Status.
+	=====================================================================
+	*)
+	
+	
+	// ==========================================================
+	// METHOD : Ctor_FirstScan
+	// ----------------------------------------------------------
+	// One-time initialization for facade instance.
+	// ==========================================================
+	REGION Ctor_FirstScan
+	    IF NOT #firstScan THEN
+	        #firstScan := TRUE;
+	        #prevPush := FALSE;
+	        #prevPop := FALSE;
+	        #prevClear := FALSE;
+	    END_IF;
+	END_REGION
+	
+	
+	// ==========================================================
+	// METHOD : CycleDefaults
+	// ----------------------------------------------------------
+	// Resets one-scan Status fields.
+	// ==========================================================
+	REGION CycleDefaults
+	    #Status.DonePush := FALSE;
+	    #Status.DonePop := FALSE;
+	    #Status.Error := FALSE;
+	    #Status.ErrorId := 0;
+	    #Status.OutLen := 0;
+	    #Status.OutTypeId := 0;
+	END_REGION
+	
+	
+	// ==========================================================
+	// METHOD : BuildPulses
+	// ----------------------------------------------------------
+	// Converts LEVEL commands (Cmd.*) into one-scan pulses.
+	// ==========================================================
+	REGION BuildPulses
+	    #pushPulse := #Cmd.Push AND NOT #prevPush;
+	    #popPulse := #Cmd.Pop AND NOT #prevPop;
+	    #clearPulse := #Cmd.Clear AND NOT #prevClear;
+	END_REGION
+	
+	
+	// ==========================================================
+	// METHOD : ComputePolicies
+	// ----------------------------------------------------------
+	// Computes effective runtime policies from configuration.
+	// ==========================================================
+	REGION ComputePolicies
+	    IF #Cfg.EnforceTypeId THEN
+	        #effExpTypeId := #Cmd.ExpectedTypeId;
+	    ELSE
+	        #effExpTypeId := 0;
+	    END_IF;
+	END_REGION
+	
+	
+	// ==========================================================
+	// METHOD : ExecuteCore
+	// ----------------------------------------------------------
+	// Executes the pulse-driven LIFO Core.
+	// ==========================================================
+	REGION ExecuteCore
+	    IF #Enable THEN
+	        #Core(
+	              PushPulse := #pushPulse,
+	              PopPulse := #popPulse,
+	              ClearPulse := #clearPulse,
+	              InData := #InData,
+	              InTypeId := #Cmd.InTypeId,
+	              ExpectedTypeId := #effExpTypeId,
+	              OutMaxLen := #OutMaxLen,
+	              Capacity := #Cfg.Capacity,
+	              OutData := #OutData
+	        );
+	    END_IF;
+	END_REGION
+	
+	
+	// ==========================================================
+	// METHOD : PublishStatus
+	// ----------------------------------------------------------
+	// Publishes stack state, diagnostics, and operation results.
+	// ==========================================================
+	REGION PublishStatus
+	    // Continuous stack state
+	    #Status.Empty := #Core.Empty;
+	    #Status.Full := #Core.Full;
+	    #Status.Count := #Core.Count;
+	    #Status.Top := #Core.Top;
+	    
+	    // Latched error + diagnostics
+	    #Status.LastError := #Core.LastError;
+	    
+	    #Status.LastSerRetVal := #Core.LastSerRetVal;
+	    #Status.LastSerUsedLen := #Core.LastSerUsedLen;
+	    #Status.LastDesRetVal := #Core.LastDesRetVal;
+	    #Status.LastDesUsedLen := #Core.LastDesUsedLen;
+	    
+	    // Nested diagnostic structure (if defined in Status UDT)
+	    #Status.SerDiag.SerRetVal := #Core.LastSerRetVal;
+	    #Status.SerDiag.SerUsedLen := #Core.LastSerUsedLen;
+	    #Status.SerDiag.DesRetVal := #Core.LastDesRetVal;
+	    #Status.SerDiag.DesUsedLen := #Core.LastDesUsedLen;
+	    
+	    // One-scan operation outcomes
+	    IF #Enable THEN
+	        #Status.DonePush := #Core.DonePush;
+	        #Status.DonePop := #Core.DonePop;
+	        #Status.Error := #Core.Error;
+	        #Status.ErrorId := #Core.ErrorId;
+	        
+	        #Status.OutLen := #Core.OutLen;
+	        #Status.OutTypeId := UDINT_TO_UINT(#Core.OutTypeId);
+	    END_IF;
+	END_REGION
+	
+	
+	// ==========================================================
+	// METHOD : UpdateEdgeMemories
+	// ----------------------------------------------------------
+	// Stores current command levels for next-scan edge detection.
+	// ==========================================================
+	REGION UpdateEdgeMemories
+	    #prevPush := #Cmd.Push;
+	    #prevPop := #Cmd.Pop;
+	    #prevClear := #Cmd.Clear;
+	END_REGION
+END_FUNCTION_BLOCK
+

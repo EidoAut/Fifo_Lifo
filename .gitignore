@@ -1,0 +1,9 @@
+# Local / editor files
+.DS_Store
+Thumbs.db
+*.tmp
+*.bak
+
+# TIA Portal local artifacts (adjust as needed)
+*.ap19.bak
+*.log

@@ -1,0 +1,345 @@
+# FIFO / LIFO Buffer Library for Siemens TIA Portal
+
+Reusable **FIFO (First-In First-Out)** and **LIFO (Last-In First-Out)** buffer implementation for **Siemens S7-1500 PLCs** using **TIA Portal** and **SCL**.
+
+This software was developed by **Eido Automation** and is distributed under the **MIT License**.
+
+The library provides generic and reusable buffer structures designed for modular industrial automation software. It enables PLC applications to temporarily store structured data such as events, traceability records, messages, or process data.
+
+The buffers support **generic payloads**, meaning that any application data structure — typically represented as a **UDT** — can be stored inside the queue or stack.
+
+---
+
+# Features
+
+* FIFO queue implementation
+* LIFO stack implementation
+* Generic payload handling through `VARIANT`
+* Serialization to `ARRAY OF BYTE`
+* Optional `TypeId` validation
+* Structured command and status interface
+* Modular architecture (public facade + core logic)
+* Designed for reusable PLC libraries
+* Suitable for traceability and data buffering applications
+
+---
+
+# Project Structure
+
+## Function Blocks
+
+* `FB_Eido_Fifo`
+* `FB_Eido_Fifo_Core`
+* `FB_Eido_Lifo`
+* `FB_Eido_Lifo_Core`
+
+## Functions
+
+* `FC_Eido_SerializeToPayload`
+* `FC_Eido_DeserializeFromPayload`
+
+## UDTs
+
+### Common storage structure
+
+* `UDT_Eido_AnyItem`
+
+### FIFO
+
+* `UDT_Eido_Fifo_Cfg`
+* `UDT_Eido_Fifo_Cmd`
+* `UDT_Eido_Fifo_Ctrl`
+* `UDT_Eido_Fifo_Status`
+* `UDT_Eido_Fifo_Store`
+
+### LIFO
+
+* `UDT_Eido_LifoCfg`
+* `UDT_Eido_LifoCmd`
+* `UDT_Eido_Lifo_Ctrl`
+* `UDT_Eido_LifoStatus`
+* `UDT_Eido_Lifo_Store`
+
+---
+
+# Architecture
+
+The library uses a **two-layer architecture**.
+
+## Public interface blocks
+
+These blocks expose a clean external API:
+
+* `FB_Eido_Fifo`
+* `FB_Eido_Lifo`
+
+They receive **level commands** such as:
+
+FIFO
+
+* `Enq`
+* `Deq`
+* `Clear`
+
+LIFO
+
+* `Push`
+* `Pop`
+* `Clear`
+
+Internally these commands are converted to **single-cycle pulses** and passed to the core blocks.
+
+---
+
+## Core blocks
+
+The internal logic is implemented in:
+
+* `FB_Eido_Fifo_Core`
+* `FB_Eido_Lifo_Core`
+
+Responsibilities include:
+
+* data serialization
+* payload storage
+* queue/stack indexing
+* overflow protection
+* error detection
+* optional type validation
+
+---
+
+# Generic Payload Concept
+
+One of the main strengths of this library is the **generic payload model**.
+
+Input data is passed as a `VARIANT` and then serialized into a byte payload before being stored in the buffer.
+
+This allows the buffer to store **any application-defined data structure**, typically represented as a **UDT**.
+
+Example payloads:
+
+* part traceability data
+* process measurements
+* machine event records
+* alarm history entries
+* communication messages
+* production tracking information
+
+Because the payload is generic, the library can be reused across many projects without modification.
+
+---
+
+# Traceability Applications
+
+A common industrial use case is **production traceability**.
+
+For example, a user-defined UDT might contain:
+
+* Part ID
+* Timestamp
+* Station ID
+* Recipe number
+* Test results
+* Status flags
+
+That structure can be serialized and pushed into the FIFO buffer as a single item.
+
+Typical scenarios:
+
+* buffering traceability records before sending to a database
+* temporary storage during network interruptions
+* asynchronous processing between PLC tasks
+* production data aggregation
+
+---
+
+# Data Model
+
+Each stored element uses the structure:
+
+```
+UDT_Eido_AnyItem
+```
+
+Fields:
+
+* `Len` → payload length
+* `TypeId` → application-defined identifier
+* `Payload` → serialized byte data
+
+This approach allows the buffer to transport structured data in a generic format.
+
+---
+
+# Interface Pattern
+
+The library follows a structured PLC interface model:
+
+```
+Cfg      → configuration parameters
+Cmd      → commands
+Status   → runtime information
+Store    → internal storage
+```
+
+This pattern improves modularity and maintainability in PLC software projects.
+
+---
+
+# FIFO Overview
+
+`FB_Eido_Fifo` implements a queue with:
+
+* enqueue operation
+* dequeue operation
+* clear buffer
+* empty detection
+* full detection
+* circular buffer indexing
+* element count tracking
+
+### FIFO Commands
+
+* `Cmd.Enq`
+* `Cmd.Deq`
+* `Cmd.Clear`
+* `Cmd.InTypeId`
+* `Cmd.ExpectedTypeId`
+
+### FIFO Status
+
+* `DoneEnq`
+* `DoneDeq`
+* `Error`
+* `ErrorId`
+* `Empty`
+* `Full`
+* `Count`
+* `Head`
+* `Tail`
+* `OutLen`
+* `OutTypeId`
+
+---
+
+# LIFO Overview
+
+`FB_Eido_Lifo` implements a stack with:
+
+* push operation
+* pop operation
+* clear stack
+* empty detection
+* full detection
+* top index management
+* element count tracking
+
+### LIFO Commands
+
+* `Cmd.Push`
+* `Cmd.Pop`
+* `Cmd.Clear`
+* `Cmd.InTypeId`
+* `Cmd.ExpectedTypeId`
+
+### LIFO Status
+
+* `DonePush`
+* `DonePop`
+* `Error`
+* `ErrorId`
+* `Empty`
+* `Full`
+* `Count`
+* `Top`
+* `OutLen`
+* `OutTypeId`
+
+---
+
+# Type Validation
+
+The library optionally supports payload type validation.
+
+If enabled in configuration:
+
+```
+EnforceTypeId = TRUE
+```
+
+Then dequeue/pop operations will verify that the stored `TypeId` matches the expected value.
+
+This can help detect application logic errors when different payload types are used.
+
+---
+
+# Error Codes
+
+Typical error codes include:
+
+| Code | Meaning                  |
+| ---- | ------------------------ |
+| 0    | OK                       |
+| 1    | Buffer full              |
+| 2    | Buffer empty             |
+| 3    | Input payload too large  |
+| 4    | Output buffer too small  |
+| 5    | Type mismatch            |
+| 6    | Length mismatch          |
+| 7    | Invalid capacity         |
+| 99   | Copy/serialization error |
+
+---
+
+# Typical Use Cases
+
+This library can be used for:
+
+* event queues
+* alarm history buffers
+* message transport between machine modules
+* asynchronous PLC task communication
+* traceability data buffering
+* temporary storage during communication failures
+* generic stack/queue data structures
+
+---
+
+# Requirements
+
+* Siemens **TIA Portal**
+* Target platform: **S7-1500**
+* SCL programming language
+* support for `VARIANT`, `Serialize`, and `Deserialize`
+
+---
+
+# Design Goals
+
+The main design goals of this library are:
+
+* reusable PLC data structures
+* generic payload transport
+* modular automation software
+* clean PLC architecture
+* flexibility for customer-specific data models
+
+---
+
+# License
+
+This software was developed by **Eido Automation** and is released under the **MIT License**.
+
+The MIT License is a permissive open-source license that allows use, modification, distribution, and commercial use of the software provided that the original copyright and license text are included.
+
+See the `LICENSE` file for the complete license text.
+
+---
+
+# Author
+
+Developed by **Eido Automation**
+
+Maintained by **Samuel Seijo**
+Industrial Programmer — PLC & Embedded Systems

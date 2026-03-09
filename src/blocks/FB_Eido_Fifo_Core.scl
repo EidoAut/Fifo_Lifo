@@ -1,0 +1,441 @@
+﻿FUNCTION_BLOCK "FB_Eido_Fifo_Core"
+{ S7_Optimized_Access := 'FALSE' }
+VERSION : 0.1
+   VAR_INPUT 
+      EnqPulse : Bool;   // Enqueue pulse (rising edge)
+      DeqPulse : Bool;   // Dequeue pulse (rising edge)
+      ClearPulse : Bool;   // Clear FIFO (rising edge)
+      InData : Variant;   // Input data
+      InTypeId : UDInt;   // Input type identifier
+      ExpectedTypeId : UDInt := 0;   // 0 = do not check TypeId on dequeue
+      OutMaxLen : UInt;   // Max size of destination buffer (bytes)
+      Capacity : Int;
+   END_VAR
+
+   VAR_OUTPUT 
+      DoneEnq : Bool := FALSE;   // Enqueue completed (one scan pulse)
+      DoneDeq : Bool := FALSE;   // Dequeue completed (one scan pulse)
+      OutLen : UInt;   // Output data length (bytes)
+      OutTypeId : UDInt;   // Output type identifier
+      Empty : Bool;   // FIFO empty status
+      Full : Bool;   // FIFO full status
+      Count : Int;
+      Head : Int;
+      Tail : Int;
+      Error : Bool := FALSE;   // Error flag (one scan pulse)
+      ErrorId : Int := 0;   // Error code
+      LastError : Int;
+      LastSerRetVal : Word;
+      LastSerUsedLen : Word;
+      LastDesRetVal : Word;
+      LastDesUsedLen : Word;
+   END_VAR
+
+   VAR_IN_OUT 
+      OutData : Variant;   // Destination variable for dequeued data
+   END_VAR
+
+   VAR 
+      Store { S7_SetPoint := 'False'} : "UDT_Eido_Fifo_Store";
+      firstScan { S7_SetPoint := 'True'} : Bool;
+      cap : Int;   // Cached capacity
+   END_VAR
+
+   VAR_TEMP 
+      okSer : Bool;   // Serialization successful
+      rvSer : Word;   // SERIALIZE return value
+      okDes : Bool;   // Deserialization successful
+      rvDes : Word;   // DESERIALIZE return value
+      lenMis : Bool;   // Payload length mismatch
+      usedLen : Word;   // Bytes written / consumed
+      usedLen2 : Word;
+   END_VAR
+
+
+BEGIN
+	(*
+	=====================================================================
+	  Library   : Eido Automation – Core
+	  Module    : FIFO / Serialization Transport
+	---------------------------------------------------------------------
+	  Block     : FB_Eido_FIFO_Core
+	  Version   : 1.0.0
+	  Author    : Eido Automation
+	  Date      : 2026-02-14
+	---------------------------------------------------------------------
+	  Purpose
+	  --------------------------------------------------------------------
+	  Core FIFO engine for VARIANT-based data exchange using a fixed
+	  payload buffer per element (ARRAY OF BYTE).
+	
+	  Each element stores:
+	  - Payload bytes (serialized form)
+	  - Len     : number of valid bytes written
+	  - TypeId  : application-defined type discriminator
+	
+	---------------------------------------------------------------------
+	  Operating Model (per scan)
+	  --------------------------------------------------------------------
+	  1) Ctor_FirstScan                 : one-time instance init
+	  2) CycleDefaults                  : reset one-scan outputs/flags
+	  3) ApplyCfg_ValidateCapacity      : validate capacity and fail fast
+	  4) ClearIfRequested               : optional FIFO clear
+	  5) ClampAndUpdateFlags_PreOp      : normalize Count and flags
+	  6) Enqueue / Dequeue              : execute pulses (if any)
+	  7) Finalize                       : clamp, latch errors, mirror outputs
+	
+	---------------------------------------------------------------------
+	  Robustness & Safety Behavior
+	  --------------------------------------------------------------------
+	  - Deterministic initialization (no stale outputs)
+	  - Capacity validation with safe early return
+	  - Count clamping to protect against corrupted state
+	  - Diagnostic channels separated:
+	      * Serialize diags only updated on Enqueue serialize call
+	      * Deserialize diags only updated on Dequeue deserialize call
+	  - LastError is latched only when an error occurs in the scan
+	
+	---------------------------------------------------------------------
+	  Notes
+	  --------------------------------------------------------------------
+	  - Constructor does NOT wipe payload bytes (lightweight init)
+	  - Enqueue stores payload at Tail, then increments Tail (mod Capacity)
+	  - Dequeue reads payload at Head, then increments Head (mod Capacity)
+	  - Payload size limit is enforced against STACK_MAX_BYTES
+	=====================================================================
+	*)
+	
+	
+	// ==========================================================
+	// METHOD : Ctor_FirstScan
+	// ----------------------------------------------------------
+	// Lightweight constructor executed once per instance.
+	//
+	// Behavior:
+	// - Initializes internal Ctrl fields
+	// - Leaves payload bytes untouched (no memory wipe)
+	// - Clears diagnostics to a known state
+	// ==========================================================
+	REGION Ctor_FirstScan
+	    IF NOT #firstScan THEN
+	        #firstScan := TRUE;
+	        
+	        #Store.Ctrl.Count := 0;
+	        #Store.Ctrl.Head := 0;
+	        #Store.Ctrl.Tail := 0;
+	        #Store.Ctrl.Empty := TRUE;
+	        #Store.Ctrl.Full := FALSE;
+	        #Store.Ctrl.LastError := "FIFO_LIFO_ERR_OK";
+	        
+	        // Diagnostics (reset once at startup)
+	        #Store.Ctrl.LastSerRetVal := 0;
+	        #Store.Ctrl.LastSerUsedLen := 0;
+	        #Store.Ctrl.LastDesRetVal := 0;
+	        #Store.Ctrl.LastDesUsedLen := 0;
+	    END_IF;
+	END_REGION
+	
+	
+	// ==========================================================
+	// METHOD : CycleDefaults
+	// ----------------------------------------------------------
+	// Resets one-scan outputs and transient flags.
+	//
+	// Notes:
+	// - Does not modify stored FIFO state
+	// - Guarantees clean pulse-style Done/Error signaling each scan
+	// ==========================================================
+	REGION CycleDefaults
+	    #DoneEnq := FALSE;
+	    #DoneDeq := FALSE;
+	    #Error := FALSE;
+	    #ErrorId := "FIFO_LIFO_ERR_OK";
+	    #OutLen := 0;
+	    #OutTypeId := 0;
+	END_REGION
+	
+	
+	// ==========================================================
+	// METHOD : ApplyCfg_ValidateCapacity
+	// ----------------------------------------------------------
+	// Applies runtime capacity and validates it against limits.
+	//
+	// Failure policy:
+	// - Sets Error + LastError
+	// - Clears ser/deser diagnostics to avoid stale values
+	// - Forces Empty=TRUE / Full=FALSE
+	// - Mirrors outputs and returns immediately
+	// ==========================================================
+	REGION ApplyCfg_ValidateCapacity
+	    #Store.Ctrl.Capacity := #Capacity;
+	    #cap := #Store.Ctrl.Capacity;
+	    
+	    IF (#cap <= 0) OR (#cap > "STACK_MAX_ELEMS") THEN
+	        // Not a ser/deser error -> clear both diags to avoid stale values
+	        #Store.Ctrl.LastSerRetVal := 0;
+	        #Store.Ctrl.LastSerUsedLen := 0;
+	        #Store.Ctrl.LastDesRetVal := 0;
+	        #Store.Ctrl.LastDesUsedLen := 0;
+	        
+	        #Error := TRUE;
+	        #ErrorId := "FIFO_LIFO_ERR_CAPACITY_INVALID";
+	        #Store.Ctrl.LastError := #ErrorId;
+	        
+	        #Store.Ctrl.Empty := TRUE;
+	        #Store.Ctrl.Full := FALSE;
+	        
+	        #Empty := #Store.Ctrl.Empty;
+	        #Full := #Store.Ctrl.Full;
+	        
+	        // Mirror outputs before exit (facade consistency)
+	        #Count := #Store.Ctrl.Count;
+	        #Head := #Store.Ctrl.Head;
+	        #Tail := #Store.Ctrl.Tail;
+	        
+	        #LastError := #Store.Ctrl.LastError;
+	        #LastSerRetVal := #Store.Ctrl.LastSerRetVal;
+	        #LastSerUsedLen := #Store.Ctrl.LastSerUsedLen;
+	        #LastDesRetVal := #Store.Ctrl.LastDesRetVal;
+	        #LastDesUsedLen := #Store.Ctrl.LastDesUsedLen;
+	        RETURN;
+	    END_IF;
+	END_REGION
+	
+	
+	// ==========================================================
+	// METHOD : ClearIfRequested
+	// ----------------------------------------------------------
+	// Clears FIFO control state when ClearPulse is set.
+	//
+	// Behavior:
+	// - Resets Count/Head/Tail (logical clear)
+	// - Resets LastError and diagnostics
+	// - Does NOT wipe stored payload bytes
+	// ==========================================================
+	REGION ClearIfRequested
+	    IF #ClearPulse THEN
+	        #Store.Ctrl.Count := 0;
+	        #Store.Ctrl.Head := 0;
+	        #Store.Ctrl.Tail := 0;
+	        #Store.Ctrl.LastError := "FIFO_LIFO_ERR_OK";
+	        
+	        // Reset diagnostics on clear
+	        #Store.Ctrl.LastSerRetVal := 0;
+	        #Store.Ctrl.LastSerUsedLen := 0;
+	        #Store.Ctrl.LastDesRetVal := 0;
+	        #Store.Ctrl.LastDesUsedLen := 0;
+	    END_IF;
+	END_REGION
+	
+	
+	// ==========================================================
+	// METHOD : ClampAndUpdateFlags_PreOp
+	// ----------------------------------------------------------
+	// Normalizes potentially corrupted state before operations.
+	//
+	// Behavior:
+	// - Clamps Count to [0..Capacity]
+	// - Updates Empty/Full flags
+	// - Mirrors flags to outputs
+	// ==========================================================
+	REGION ClampAndUpdateFlags_PreOp
+	    IF #Store.Ctrl.Count < 0 THEN
+	        #Store.Ctrl.Count := 0;
+	    ELSIF #Store.Ctrl.Count > #cap THEN
+	        #Store.Ctrl.Count := #cap;
+	    END_IF;
+	    
+	    #Store.Ctrl.Empty := (#Store.Ctrl.Count = 0);
+	    #Store.Ctrl.Full := (#Store.Ctrl.Count >= #cap);
+	    
+	    #Empty := #Store.Ctrl.Empty;
+	    #Full := #Store.Ctrl.Full;
+	END_REGION
+	
+	
+	// ==========================================================
+	// METHOD : Enqueue
+	// ----------------------------------------------------------
+	// Pushes one element into the FIFO on EnqPulse.
+	//
+	// Behavior:
+	// - Rejects when Full
+	// - Serializes InData into Tail payload slot
+	// - Stores Len and TypeId on success
+	// - Advances Tail (mod Capacity) and increments Count
+	//
+	// Diagnostics:
+	// - Updates LastSerRetVal / LastSerUsedLen only when Serialize is called
+	// - Clears serialize diags when operation is rejected (Full)
+	// ==========================================================
+	REGION Enqueue
+	    IF #EnqPulse THEN
+	        IF #Store.Ctrl.Full THEN
+	            // Not a serialize call -> clear serialize diag only
+	            #Store.Ctrl.LastSerRetVal := 0;
+	            #Store.Ctrl.LastSerUsedLen := 0;
+	            
+	            #Error := TRUE;
+	            #ErrorId := "FIFO_LIFO_ERR_FULL";
+	        ELSE
+	            #okSer := FALSE;
+	            #rvSer := 0;
+	            #usedLen := 0;
+	            
+	            "FC_Eido_SerializeToPayload"(
+	                                         InData := #InData,
+	                                         DestArray := #Store.Buffer[#Store.Ctrl.Tail].Payload,
+	                                         UsedLen => #usedLen,
+	                                         Ok => #okSer,
+	                                         RetVal => #rvSer
+	            );
+	            
+	            #Store.Ctrl.LastSerRetVal := #rvSer;
+	            #Store.Ctrl.LastSerUsedLen := #usedLen;
+	            
+	            IF NOT #okSer THEN
+	                #Error := TRUE;
+	                #ErrorId := "FIFO_LIFO_ERR_COPY_FAILED";
+	            ELSIF #usedLen > "STACK_MAX_BYTES" THEN
+	                #Error := TRUE;
+	                #ErrorId := "FIFO_LIFO_ERR_TOO_BIG";
+	            ELSE
+	                // Commit element metadata
+	                #Store.Buffer[#Store.Ctrl.Tail].Len := #usedLen;
+	                #Store.Buffer[#Store.Ctrl.Tail].TypeId := #InTypeId;
+	                
+	                // Advance write pointer
+	                #Store.Ctrl.Tail := (#Store.Ctrl.Tail + 1) MOD #cap;
+	                #Store.Ctrl.Count := #Store.Ctrl.Count + 1;
+	                
+	                #DoneEnq := TRUE;
+	            END_IF;
+	        END_IF;
+	    END_IF;
+	END_REGION
+	
+	
+	// ==========================================================
+	// METHOD : Dequeue
+	// ----------------------------------------------------------
+	// Pops one element from the FIFO on DeqPulse.
+	//
+	// Behavior:
+	// - Rejects when Empty
+	// - Reads Len and TypeId from Head slot
+	// - Optional type validation via ExpectedTypeId (0 disables check)
+	// - Ensures destination max length is sufficient
+	// - Deserializes payload into OutData
+	// - Advances Head (mod Capacity) and decrements Count on success
+	//
+	// Diagnostics:
+	// - Updates LastDesRetVal / LastDesUsedLen only when Deserialize is called
+	// - Clears deserialize diags when operation is rejected or pre-check fails
+	// ==========================================================
+	REGION Dequeue
+	    IF #DeqPulse THEN
+	        IF #Store.Ctrl.Empty THEN
+	            // Not a deserialize call -> clear deserialize diag only
+	            #Store.Ctrl.LastDesRetVal := 0;
+	            #Store.Ctrl.LastDesUsedLen := 0;
+	            
+	            #Error := TRUE;
+	            #ErrorId := "FIFO_LIFO_ERR_EMPTY";
+	        ELSE
+	            // Read element metadata
+	            #OutLen := #Store.Buffer[#Store.Ctrl.Head].Len;
+	            #OutTypeId := #Store.Buffer[#Store.Ctrl.Head].TypeId;
+	            
+	            // Optional type validation
+	            IF (#ExpectedTypeId <> 0) AND (#OutTypeId <> #ExpectedTypeId) THEN
+	                #Store.Ctrl.LastDesRetVal := 0;
+	                #Store.Ctrl.LastDesUsedLen := 0;
+	                
+	                #Error := TRUE;
+	                #ErrorId := "FIFO_LIFO_ERR_TYPE_MISMATCH";
+	                // Destination buffer/variable too small for payload length
+	            ELSIF #OutMaxLen < #OutLen THEN
+	                #Store.Ctrl.LastDesRetVal := 0;
+	                #Store.Ctrl.LastDesUsedLen := 0;
+	                
+	                #Error := TRUE;
+	                #ErrorId := "FIFO_LIFO_ERR_DST_TOO_SMALL";
+	            ELSE
+	                #okDes := FALSE;
+	                #rvDes := 0;
+	                #lenMis := FALSE;
+	                #usedLen2 := 0;
+	                
+	                "FC_Eido_DeserializeFromPayload"(
+	                                                 ExpectedLen := #OutLen,
+	                                                 SrcArray := #Store.Buffer[#Store.Ctrl.Head].Payload,
+	                                                 OutData := #OutData,
+	                                                 UsedLen => #usedLen2,
+	                                                 Ok => #okDes,
+	                                                 RetVal => #rvDes,
+	                                                 LenMismatch => #lenMis
+	                );
+	                
+	                #Store.Ctrl.LastDesRetVal := #rvDes;
+	                #Store.Ctrl.LastDesUsedLen := #usedLen2;
+	                
+	                IF NOT #okDes THEN
+	                    #Error := TRUE;
+	                    #ErrorId := "FIFO_LIFO_ERR_COPY_FAILED";
+	                ELSIF #lenMis THEN
+	                    #Error := TRUE;
+	                    #ErrorId := "FIFO_LIFO_ERR_LEN_MISMATCH";
+	                ELSE
+	                    // Commit dequeue: advance read pointer
+	                    #Store.Ctrl.Head := (#Store.Ctrl.Head + 1) MOD #cap;
+	                    #Store.Ctrl.Count := #Store.Ctrl.Count - 1;
+	                    #DoneDeq := TRUE;
+	                END_IF;
+	            END_IF;
+	        END_IF;
+	    END_IF;
+	END_REGION
+	
+	
+	// ==========================================================
+	// METHOD : Finalize
+	// ----------------------------------------------------------
+	// Post-operations housekeeping.
+	//
+	// Behavior:
+	// - Clamps Count to [0..Capacity] again after operations
+	// - Updates Empty/Full flags
+	// - Latches LastError if an error occurred this scan
+	// - Mirrors Ctrl and diagnostics to outputs (facade consistency)
+	// ==========================================================
+	REGION Finalize
+	    IF #Store.Ctrl.Count < 0 THEN
+	        #Store.Ctrl.Count := 0;
+	    ELSIF #Store.Ctrl.Count > #cap THEN
+	        #Store.Ctrl.Count := #cap;
+	    END_IF;
+	    
+	    #Store.Ctrl.Empty := (#Store.Ctrl.Count = 0);
+	    #Store.Ctrl.Full := (#Store.Ctrl.Count >= #cap);
+	    
+	    #Empty := #Store.Ctrl.Empty;
+	    #Full := #Store.Ctrl.Full;
+	    
+	    // Latch last error observed in this scan
+	    IF #Error THEN
+	        #Store.Ctrl.LastError := #ErrorId;
+	    END_IF;
+	    
+	    // Mirror internal Ctrl to outputs
+	    #Count := #Store.Ctrl.Count;
+	    #Head := #Store.Ctrl.Head;
+	    #Tail := #Store.Ctrl.Tail;
+	    
+	    #LastError := #Store.Ctrl.LastError;
+	    #LastSerRetVal := #Store.Ctrl.LastSerRetVal;
+	    #LastSerUsedLen := #Store.Ctrl.LastSerUsedLen;
+	    #LastDesRetVal := #Store.Ctrl.LastDesRetVal;
+	    #LastDesUsedLen := #Store.Ctrl.LastDesUsedLen;
+	END_REGION
+END_FUNCTION_BLOCK
+

@@ -1,0 +1,10 @@
+﻿TYPE "UDT_Eido_AnyItem"
+VERSION : 0.1
+   STRUCT
+      Len : UInt;   // Number of valid bytes stored
+      TypeId : UDInt;   // User-defined type identifier (0 if unused)
+      Payload : Array[0.."STACK_MAX_BYTE_IDX"] of Byte;   // Raw payload buffer
+   END_STRUCT;
+
+END_TYPE
+

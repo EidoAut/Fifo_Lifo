@@ -1,0 +1,182 @@
+﻿FUNCTION "FC_Eido_DeserializeFromPayload" : Void
+{ S7_Optimized_Access := 'FALSE' }
+VERSION : 0.1
+   VAR_INPUT 
+      ExpectedLen : UInt;   // Expected payload length (0 = no length check)
+   END_VAR
+
+   VAR_OUTPUT 
+      UsedLen : Word;   // Number of bytes consumed from SrcArray
+      RetVal : Word;   // Return value from DESERIALIZE instruction (0 = OK)
+      LenMismatch : Bool;   // TRUE if ExpectedLen ≠ UsedLen
+      Ok : Bool;   // TRUE if deserialization completed successfully
+   END_VAR
+
+   VAR_IN_OUT 
+      SrcArray : Variant;   // Source byte buffer (must reference an ARRAY OF BYTE)
+      OutData : Variant;   // Destination variable for deserialized data
+   END_VAR
+
+   VAR_TEMP 
+      pos : DInt;
+      maxLen : DInt;
+      expW : DInt;
+      rvI : Int;
+   END_VAR
+
+
+BEGIN
+	(*
+	=====================================================================
+	  Library   : Eido Automation – Core
+	  Module    : Serialization
+	---------------------------------------------------------------------
+	  Function  : FC_Eido_DeserializeFromPayload
+	  Version   : 1.0.0
+	  Author    : Eido Automation
+	  Date      : 2026-02-14
+	---------------------------------------------------------------------
+	  Description
+	  --------------------------------------------------------------------
+	  Deserializes a byte payload (ARRAY OF BYTE passed via VARIANT)
+	  into a user-defined destination variable (VARIANT).
+	
+	  An optional expected length validation can be applied in order
+	  to verify payload integrity after deserialization.
+	
+	---------------------------------------------------------------------
+	  Robustness & Safety Behavior
+	  --------------------------------------------------------------------
+	  - All outputs are initialized deterministically
+	  - Safe early-exit on deserialization error
+	  - POS is validated after execution
+	  - Bounds are checked against payload capacity
+	  - Length mismatches are reported without forcing failure
+	    (policy decision delegated to caller)
+	
+	---------------------------------------------------------------------
+	  Notes
+	  --------------------------------------------------------------------
+	  - POS returned by Deserialize = bytes consumed
+	    (i.e., next free read position)
+	  - Payload capacity = STACK_MAX_BYTE_IDX + 1
+	  - ExpectedLen = 0 disables length validation
+	
+	---------------------------------------------------------------------
+	  Error Codes
+	  --------------------------------------------------------------------
+	  0000 : Success
+	  E201 : Invalid negative POS
+	  E202 : Payload overflow / invalid stream
+	
+	---------------------------------------------------------------------
+	  Change Log
+	  --------------------------------------------------------------------
+	  1.0.0  | 2026-02-14 | Initial release
+	=====================================================================
+	*)
+	
+	
+	// ==========================================================
+	// METHOD : InitOutputs
+	// ----------------------------------------------------------
+	// Initializes all outputs and working variables to ensure
+	// deterministic execution, even in early-exit scenarios.
+	//
+	// Key actions:
+	// - Resets status flags and return codes
+	// - Clears consumed length
+	// - Resets read position (POS)
+	// - Calculates maximum payload capacity
+	// - Normalizes ExpectedLen into WORD range
+	// ==========================================================
+	REGION InitOutputs
+	    #Ok := FALSE;
+	    #UsedLen := 0;
+	    #RetVal := W#16#0000;
+	    #LenMismatch := FALSE;
+	    #pos := 0;
+	    
+	    // Maximum readable payload size (bytes)
+	    #maxLen := "STACK_MAX_BYTE_IDX" + 1;
+	    
+	    // Convert expected length once to WORD
+	    // Clamp for safety (overflow should never occur)
+	    IF #ExpectedLen > 65535 THEN
+	        #expW := 65535;
+	    ELSE
+	        #expW := UINT_TO_WORD(#ExpectedLen);
+	    END_IF;
+	END_REGION
+	
+	
+	// ==========================================================
+	// METHOD : DoDeserialize
+	// ----------------------------------------------------------
+	// Executes the low-level deserialization routine.
+	//
+	// Behavior:
+	// - Copies bytes from SrcArray into OutData
+	// - Updates POS with bytes consumed
+	// - Converts INT return value into WORD format
+	// - Aborts immediately on deserialization error
+	// ==========================================================
+	REGION DoDeserialize
+	    #rvI := Deserialize(
+	                        SRC_ARRAY := #SrcArray,
+	                        DEST_VARIABLE => #OutData,
+	                        POS := #pos
+	    );
+	    
+	    // Normalize return value to WORD error code
+	    #RetVal := INT_TO_WORD(#rvI);
+	    
+	    // Abort on any deserialization error
+	    IF #RetVal <> W#16#0000 THEN
+	        RETURN;
+	    END_IF;
+	END_REGION
+	
+	
+	// ==========================================================
+	// METHOD : ValidatePosAndCommit
+	// ----------------------------------------------------------
+	// Validates the resulting read position and commits outputs.
+	//
+	// Validation steps:
+	// 1. Detect negative POS (corrupted stream / API error)
+	// 2. Detect payload overflow beyond capacity
+	// 3. Publish consumed length
+	// 4. Optionally validate expected length
+	// 5. Set final OK status
+	//
+	// Notes:
+	// - Length mismatch does NOT force failure
+	// - Caller decides whether mismatch is acceptable
+	// ==========================================================
+	REGION ValidatePosAndCommit
+	    // Invalid negative position
+	    IF #pos < 0 THEN
+	        #RetVal := W#16#E201;   // Eido: invalid POS
+	        RETURN;
+	    END_IF;
+	    
+	    // Position exceeds payload capacity
+	    IF #pos > #maxLen THEN
+	        #RetVal := W#16#E202;   // Eido: payload overflow / invalid stream
+	        RETURN;
+	    END_IF;
+	    
+	    // Publish consumed length
+	    #UsedLen := DINT_TO_WORD(#pos);
+	    
+	    // Optional length validation
+	    IF (#ExpectedLen <> 0) AND (#UsedLen <> #expW) THEN
+	        #LenMismatch := TRUE;
+	    END_IF;
+	    
+	    // Final success state
+	    #Ok := TRUE;
+	END_REGION
+END_FUNCTION
+

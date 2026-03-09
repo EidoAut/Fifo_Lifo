@@ -1,0 +1,12 @@
+﻿TYPE "UDT_Eido_LifoCmd"
+VERSION : 0.1
+   STRUCT
+      Push : Bool;   // One-shot pulse recommended
+      Pop : Bool;   // One-shot pulse recommended
+      Clear : Bool;   // One-shot pulse recommended
+      InTypeId : UDInt;   // Stored on Enq (0 allowed)
+      ExpectedTypeId : UDInt;   // Checked on Deq if EnforceTypeId=TRUE (0 disables)
+   END_STRUCT;
+
+END_TYPE
+

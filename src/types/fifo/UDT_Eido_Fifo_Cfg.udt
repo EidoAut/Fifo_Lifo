@@ -1,0 +1,9 @@
+﻿TYPE "UDT_Eido_Fifo_Cfg"
+VERSION : 0.1
+   STRUCT
+      Capacity : Int;   // 1..STACK_MAX_ELEMS (effective FIFO size)
+      EnforceTypeId : Bool;   // TRUE -> checks ExpectedTypeId on Deq
+   END_STRUCT;
+
+END_TYPE
+

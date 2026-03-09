@@ -1,0 +1,23 @@
+﻿TYPE "UDT_Eido_LifoStatus"
+VERSION : 0.1
+   STRUCT
+      DonePush : Bool;
+      DonePop : Bool;
+      Error : Bool;
+      ErrorId : Int;   // FIFO_ERR_* codes
+      Empty : Bool;
+      Full : Bool;
+      Count : Int;
+      Top : Int;
+      OutLen : UInt;
+      OutTypeId : UInt;
+      LastSerRetVal : Word;
+      LastDesRetVal : Word;
+      LastSerUsedLen : Word;
+      LastDesUsedLen : Word;
+      SerDiag { S7_SetPoint := 'False'} : "UDT_Eido_SerDiag";
+      LastError : Int;
+   END_STRUCT;
+
+END_TYPE
+

@@ -1,0 +1,17 @@
+﻿TYPE "UDT_Eido_Lifo_Ctrl"
+VERSION : 0.1
+   STRUCT
+      Capacity : Int;   // Number of elements in Buffer[]
+      Count : Int := 0;   // Current number of stored elements
+      Top : Int := 0;   // Next free position (0..Capacity). Top = Count
+      Empty : Bool := TRUE;   // TRUE if Count = 0
+      Full : Bool := FALSE;   // TRUE if Count = Capacity
+      LastError : Int := 0;   // Last error code
+      LastSerRetVal : Word;
+      LastDesRetVal : Word;
+      LastSerUsedLen : Word;
+      LastDesUsedLen : Word;
+   END_STRUCT;
+
+END_TYPE
+

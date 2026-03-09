@@ -1,0 +1,12 @@
+﻿TYPE "UDT_Eido_Fifo_Cmd"
+VERSION : 0.1
+   STRUCT
+      Enq : Bool;   // One-shot pulse recommended
+      Deq : Bool;   // One-shot pulse recommended
+      Clear : Bool;   // One-shot pulse recommended
+      InTypeId : UDInt;   // Stored on Enq (0 allowed)
+      ExpectedTypeId : UDInt;   // Checked on Deq if EnforceTypeId=TRUE (0 disables)
+   END_STRUCT;
+
+END_TYPE
+
