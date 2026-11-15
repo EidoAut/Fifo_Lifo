@@ -7,7 +7,7 @@
 
 A reusable SCL library offering FIFO queues and LIFO stacks for structured PLC payloads.
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-5bbc85.svg)](LICENSE) ![Technology: Siemens SCL](https://img.shields.io/badge/Technology-Siemens%20SCL-243b34)
+[![License: MIT](https://img.shields.io/badge/License-MIT-5bbc85.svg)](LICENSE)
 
 **Maintained by [EIDO Automation](https://github.com/EidoAut).** Available under the [MIT license](LICENSE). Consult the usage requirements, supported targets and limitations documented below.
 
