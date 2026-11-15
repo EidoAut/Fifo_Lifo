@@ -5,7 +5,7 @@
 
 **Reusable bounded buffers for Siemens PLCs**
 
-A reusable SCL library offering FIFO queues and LIFO stacks for structured PLC payloads.
+<p align="justify">A reusable SCL library offering FIFO queues and LIFO stacks for structured PLC payloads.</p>
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-5bbc85.svg)](LICENSE)
 
@@ -17,7 +17,7 @@ Reusable **FIFO (First-In First-Out)** and **LIFO (Last-In First-Out)** buffer i
 
 This software was developed by **Eido Automation** and is distributed under the **MIT License**.
 
-The library provides generic and reusable buffer structures designed for modular industrial automation software. It enables PLC applications to temporarily store structured data such as events, traceability records, messages, or process data.
+<p align="justify">The library provides generic and reusable buffer structures designed for modular industrial automation software. It enables PLC applications to temporarily store structured data such as events, traceability records, messages, or process data.</p>
 
 The buffers support **generic payloads**, meaning that any application data structure — typically represented as a **UDT** — can be stored inside the queue or stack.
 
@@ -81,7 +81,7 @@ The library uses a **two-layer architecture**.
 
 ## Public interface blocks
 
-These blocks expose a clean external API:
+<p align="justify">These blocks expose a clean external API:</p>
 
 * `FB_Eido_Fifo`
 * `FB_Eido_Lifo`
@@ -139,7 +139,7 @@ Example payloads:
 * communication messages
 * production tracking information
 
-Because the payload is generic, the library can be reused across many projects without modification.
+<p align="justify">Because the payload is generic, the library can be reused across many projects without modification.</p>
 
 ---
 
@@ -147,7 +147,7 @@ Because the payload is generic, the library can be reused across many projects w
 
 A common industrial use case is **production traceability**.
 
-For example, a user-defined UDT might contain:
+<p align="justify">For example, a user-defined UDT might contain:</p>
 
 * Part ID
 * Timestamp
@@ -156,7 +156,7 @@ For example, a user-defined UDT might contain:
 * Test results
 * Status flags
 
-That structure can be serialized and pushed into the FIFO buffer as a single item.
+<p align="justify">That structure can be serialized and pushed into the FIFO buffer as a single item.</p>
 
 Typical scenarios:
 
@@ -169,7 +169,7 @@ Typical scenarios:
 
 # Data Model
 
-Each stored element uses the structure:
+<p align="justify">Each stored element uses the structure:</p>
 
 ```
 UDT_Eido_AnyItem
@@ -181,13 +181,13 @@ Fields:
 * `TypeId` → application-defined identifier
 * `Payload` → serialized byte data
 
-This approach allows the buffer to transport structured data in a generic format.
+<p align="justify">This approach allows the buffer to transport structured data in a generic format.</p>
 
 ---
 
 # Interface Pattern
 
-The library follows a structured PLC interface model:
+<p align="justify">The library follows a structured PLC interface model:</p>
 
 ```
 Cfg      → configuration parameters
@@ -196,7 +196,7 @@ Status   → runtime information
 Store    → internal storage
 ```
 
-This pattern improves modularity and maintainability in PLC software projects.
+<p align="justify">This pattern improves modularity and maintainability in PLC software projects.</p>
 
 ---
 
@@ -273,7 +273,7 @@ This pattern improves modularity and maintainability in PLC software projects.
 
 # Type Validation
 
-The library optionally supports payload type validation.
+<p align="justify">The library optionally supports payload type validation.</p>
 
 If enabled in configuration:
 
@@ -283,7 +283,7 @@ EnforceTypeId = TRUE
 
 Then dequeue/pop operations will verify that the stored `TypeId` matches the expected value.
 
-This can help detect application logic errors when different payload types are used.
+<p align="justify">This can help detect application logic errors when different payload types are used.</p>
 
 ---
 
@@ -330,7 +330,7 @@ This library can be used for:
 
 # Design Goals
 
-The main design goals of this library are:
+<p align="justify">The main design goals of this library are:</p>
 
 * reusable PLC data structures
 * generic payload transport
@@ -344,7 +344,7 @@ The main design goals of this library are:
 
 This software was developed by **Eido Automation** and is released under the **MIT License**.
 
-The MIT License is a permissive open-source license that allows use, modification, distribution, and commercial use of the software provided that the original copyright and license text are included.
+<p align="justify">The MIT License is a permissive open-source license that allows use, modification, distribution, and commercial use of the software provided that the original copyright and license text are included.</p>
 
 See the `LICENSE` file for the complete license text.
 
